@@ -8,19 +8,25 @@ import { Book } from '../models/database.model';
 @Injectable({ providedIn: 'root' })
 export class FileImportService {
   private readonly BOOKS_DIR = 'books';
+  private coverCache = new Map<string, string>();
 
   constructor(private bookService: BookService) { }
 
   /**
-   * Recibe un File (por ejemplo desde un <input type="file"> o el resultado
-   * de un file-picker nativo), lo copia a almacenamiento persistente y
-   * crea el registro correspondiente en la tabla `books`.
+   * Recibe un File (input type="file", file-picker nativo o descarga de la
+   * tienda), lo copia a almacenamiento persistente y crea el registro en `books`.
+   * Si viene de Gutenberg, pasa `gutenbergId` para poder detectar duplicados.
    * Devuelve el id del libro recién insertado.
    */
-  async importEpubFile(file: File): Promise<number> {
+  async importEpubFile(file: File, opts: { gutenbergId?: number } = {}): Promise<number> {
     const arrayBuffer = await file.arrayBuffer();
     const fallbackTitle = file.name.replace(/\.epub$/i, '');
-    const book = await this.importFromArrayBuffer(arrayBuffer, fallbackTitle, file.size);
+    const book = await this.importFromArrayBuffer(
+      arrayBuffer,
+      fallbackTitle,
+      file.size,
+      opts.gutenbergId
+    );
     return book.id!;
   }
 
@@ -42,7 +48,8 @@ export class FileImportService {
   private async importFromArrayBuffer(
     arrayBuffer: ArrayBuffer,
     fallbackTitle: string,
-    fileSize?: number
+    fileSize?: number,
+    gutenbergId?: number
   ): Promise<Book> {
     const base64Data = arrayBufferToBase64(arrayBuffer);
     const fileName = `${crypto.randomUUID()}.epub`;
@@ -69,6 +76,7 @@ export class FileImportService {
       filePath: relativePath,
       fileSize: fileSize ?? arrayBuffer.byteLength,
       addedAt: Date.now(),
+      gutenbergId,
     };
 
     const id = await this.bookService.addBook(book);
@@ -85,6 +93,7 @@ export class FileImportService {
   }
 
   async deleteEpubFile(relativePath: string): Promise<void> {
+    this.coverCache.delete(relativePath);
     try {
       await Filesystem.deleteFile({ path: relativePath, directory: Directory.Data });
     } catch {
@@ -135,9 +144,19 @@ export class FileImportService {
     return relativePath;
   }
 
+  /** Devuelve la URL de la portada, con caché para no resolverla en cada recarga. */
   async getCoverSrc(coverPath?: string): Promise<string | null> {
     if (!coverPath) return null;
 
+    const cached = this.coverCache.get(coverPath);
+    if (cached) return cached;
+
+    const src = await this.resolveCoverSrc(coverPath);
+    if (src) this.coverCache.set(coverPath, src);
+    return src;
+  }
+
+  private async resolveCoverSrc(coverPath: string): Promise<string | null> {
     if (Capacitor.isNativePlatform()) {
       const { uri } = await Filesystem.getUri({ path: coverPath, directory: Directory.Data });
       return Capacitor.convertFileSrc(uri);
@@ -154,7 +173,7 @@ export class FileImportService {
   }
 }
 
-// ── Helpers de conversión (sin cambios) ──────────────────────────────────
+// ── Helpers de conversión ──────────────────────────────────────────────
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   let binary = '';

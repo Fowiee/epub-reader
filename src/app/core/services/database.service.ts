@@ -7,7 +7,7 @@ import {
 } from '@capacitor-community/sqlite';
 
 const DB_NAME = 'epub_reader_db';
-const DB_VERSION = 5;
+const DB_VERSION = 7;
 
 @Injectable({ providedIn: 'root' })
 export class DatabaseService {
@@ -139,6 +139,25 @@ export class DatabaseService {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );`,
+        ],
+      },
+      {
+        toVersion: 6,
+        statements: [
+          `CREATE TABLE IF NOT EXISTS folders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            created_at INTEGER NOT NULL
+          );`,
+          `ALTER TABLE books ADD COLUMN folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL;`,
+          `CREATE INDEX IF NOT EXISTS idx_books_folder_id ON books(folder_id);`,
+        ],
+      },
+      {
+        toVersion: 7,
+        statements: [
+          `ALTER TABLE books ADD COLUMN gutenberg_id INTEGER;`,
+          `CREATE INDEX IF NOT EXISTS idx_books_gutenberg_id ON books(gutenberg_id);`,
         ],
       },
     ]);

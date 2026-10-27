@@ -9,17 +9,18 @@ export class BookService {
   async getAllBooks(): Promise<Book[]> {
     const result = await this.databaseService.run((db) =>
       db.query(`
-      SELECT b.*, rp.percentage AS progress
-      FROM books b
-      LEFT JOIN reading_progress rp ON rp.book_id = b.id
-      ORDER BY
-        b.is_pinned DESC,
-        b.last_read_at IS NULL, b.last_read_at DESC,
-        b.added_at DESC;
-    `)
+        SELECT b.*, rp.percentage AS progress
+        FROM books b
+        LEFT JOIN reading_progress rp ON rp.book_id = b.id
+        ORDER BY
+          b.is_pinned DESC,
+          b.last_read_at IS NULL, b.last_read_at DESC,
+          b.added_at DESC;
+      `)
     );
     return (result.values ?? []).map(rowToBook);
   }
+
   async getBookById(id: number): Promise<Book | null> {
     const result = await this.databaseService.run((db) =>
       db.query('SELECT * FROM books WHERE id = ?;', [id])
@@ -28,11 +29,19 @@ export class BookService {
     return row ? rowToBook(row) : null;
   }
 
+  /** IDs de Project Gutenberg de los libros ya descargados desde la tienda. */
+  async getGutenbergIds(): Promise<Set<number>> {
+    const result = await this.databaseService.run((db) =>
+      db.query('SELECT gutenberg_id FROM books WHERE gutenberg_id IS NOT NULL;')
+    );
+    return new Set((result.values ?? []).map((r) => r.gutenberg_id as number));
+  }
+
   async addBook(book: Book): Promise<number> {
     const result = await this.databaseService.run((db) =>
       db.run(
-        `INSERT INTO books (title, author, cover_path, file_path, language, file_size, added_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        `INSERT INTO books (title, author, cover_path, file_path, language, file_size, added_at, gutenberg_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           book.title,
           book.author ?? null,
@@ -41,6 +50,7 @@ export class BookService {
           book.language ?? null,
           book.fileSize ?? null,
           book.addedAt,
+          book.gutenbergId ?? null,
         ]
       )
     );
@@ -93,8 +103,6 @@ export class BookService {
   }
 }
 
-
-
 // ── Helpers ───────────────────────────────────────────────────────────
 
 function rowToBook(row: any): Book {
@@ -111,5 +119,7 @@ function rowToBook(row: any): Book {
     lastReadAt: row.last_read_at ?? undefined,
     finishedAt: row.finished_at ?? undefined,
     progress: row.progress ?? undefined,
+    folderId: row.folder_id ?? null,
+    gutenbergId: row.gutenberg_id ?? undefined,
   };
 }

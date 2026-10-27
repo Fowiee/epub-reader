@@ -1,55 +1,63 @@
-<div class="min-h-screen bg-surface-white dark:bg-surface-white-dark px-4 py-6 md:px-8">
-  <app-add-book #addBook (imported)="loadBooks()" (importError)="onImportError($event)" />
+<div class="min-h-screen bg-surface-white dark:bg-surface-white-dark px-4 pt-6 pb-28 md:px-8">
+  <app-add-book #addBook (imported)="store.loadBooks()" (importError)="store.error.set($event)" />
 
-  @if (errorMessage()) {
-  <p class="text-xs text-danger dark:text-danger-dark mb-4">{{ errorMessage() }}</p>
-  }
-
-  @if (books().length > 0) {
-  <div class="relative mb-4">
-    <i class="pi pi-search absolute left-3 top-1/2 -translate-y-1/2 text-muted dark:text-muted-dark"></i>
-    <input type="text" [value]="searchTerm()" (input)="searchTerm.set($any($event.target).value)"
-      placeholder="Buscar por título o autor..."
-      class="w-full rounded-lg border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark py-2 pl-9 pr-3 text-sm text-main dark:text-main-dark placeholder:text-muted dark:placeholder:text-muted-dark" />
-  </div>
-
-  <div class="flex gap-2 mb-6">
-    @for (f of filters; track f.value) {
-    <button type="button" (click)="filter.set(f.value)"
-      class="rounded-full px-4 py-1.5 text-sm border transition-colors"
-      [class]="filter() === f.value
-            ? 'bg-blue-soft text-blue border-blue dark:bg-blue-soft-dark dark:text-blue-dark dark:border-blue-dark'
-            : 'bg-surface-alt dark:bg-surface-alt-dark text-muted dark:text-muted-dark border-border dark:border-border-dark'">
-      {{ f.label }}
+  @if (store.error()) {
+  <div role="alert"
+    class="mb-4 flex items-start gap-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger dark:border-danger-dark/30 dark:bg-danger-dark/10 dark:text-danger-dark">
+    <i class="pi pi-exclamation-circle mt-0.5"></i>
+    <p class="flex-1">{{ store.error() }}</p>
+    <button type="button" (click)="store.error.set(null)" aria-label="Cerrar aviso">
+      <i class="pi pi-times text-xs"></i>
     </button>
-    }
   </div>
   }
 
-  @if (books().length === 0) {
-  <div
-    class="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark py-16 text-center">
-    <i class="pi pi-book text-3xl text-muted dark:text-muted-dark"></i>
-    <p class="text-muted dark:text-muted-dark">
-      Todavía no tienes libros. Importa tu primer EPUB para empezar.
-    </p>
-  </div>
-  } @else if (filteredBooks().length === 0) {
-  <p class="text-center text-sm text-muted dark:text-muted-dark py-16">
-    @if (searchTerm()) {
-    Sin resultados para "{{ searchTerm() }}".
-    } @else if (filter() === 'finished') {
-    Aún no has terminado ningún libro.
-    } @else {
-    No tienes libros por leer.
-    }
-  </p>
+  @if (store.currentFolder(); as folder) {
+  <app-folder-header [folder]="folder" (back)="store.currentFolderId.set(null)"
+    (remove)="confirmDeleteFolder(folder)" />
+  }
+
+  @if (store.continueReading().length > 0) {
+  <app-continue-reading [books]="store.continueReading()" (openBook)="openBook($event)" />
+  }
+
+  @if (store.books().length > 0) {
+  <app-library-toolbar [searchTerm]="store.searchTerm()" [filter]="store.filter()" [filters]="store.filters"
+    [count]="store.visibleCount()" (searchChange)="store.searchTerm.set($event)"
+    (filterChange)="store.filter.set($event)" />
+  }
+
+  @if (store.isEmpty()) {
+  <app-empty-library (importEpub)="addBookRef().triggerFilePicker()" />
   } @else {
-  <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
-    @for (book of filteredBooks(); track book.id) {
-    <app-book-card [book]="book" (openBook)="openBook(book)" (deleteBook)="deleteBook(book)"
-      (togglePin)="togglePin(book)" />
-    }
-  </div>
+  @if (store.visibleFolders().length > 0) {
+  <app-folder-grid [folders]="store.visibleFolders()" (openFolder)="store.currentFolderId.set($event.id)" />
+  }
+
+  @if (store.filteredBooks().length > 0) {
+  <app-book-grid [books]="store.filteredBooks()" [title]="store.gridTitle()" [selectionMode]="store.selectionMode()"
+    [selectedIds]="store.selectedIds()" (openBook)="openBook($event)" (remove)="store.deleteBook($event)"
+    (pin)="store.togglePin($event)" (toggleSelect)="store.toggleSelect($event)" />
+  } @else if (store.emptyMessage()) {
+  <p class="py-16 text-center text-sm text-muted dark:text-muted-dark">{{ store.emptyMessage() }}</p>
+  }
+  }
+
+  @if (store.selectionMode()) {
+  <app-selection-bar [count]="store.selectedIds().size" [target]="store.moveTarget()" (cancelled)="cancelSelection()"
+    (apply)="applyMove()" />
+  }
+
+  @if (!store.selectionMode() && !showNameDialog() && !showMoveDialog()) {
+  <app-speed-dial [actions]="dialActions" />
+  }
+
+  @if (showNameDialog()) {
+  <app-name-folder-dialog (confirmed)="onFolderNamed($event)" (cancelled)="showNameDialog.set(false)" />
+  }
+
+  @if (showMoveDialog()) {
+  <app-move-dialog [folders]="store.folders()" [currentFolderId]="store.currentFolderId()" (selected)="moveTo($event)"
+    (newFolder)="openCreateFolder()" (cancelled)="showMoveDialog.set(false)" />
   }
 </div>

@@ -1,5 +1,7 @@
-<div class="flex h-dvh flex-col bg-surface-white [padding-top:max(1.5rem,env(safe-area-inset-top))] dark:bg-surface-white-dark">
-    @if (showChrome()) {
+<div class="flex h-dvh flex-col bg-surface-white [padding-top:max(1.5rem,env(safe-area-inset-top))] dark:bg-surface-white-dark"
+     [style.padding-top]="immersive.active() ? 'env(safe-area-inset-top)' : null">
+       
+  @if (showChrome()) {
     <div class="chrome-collapse" [class.collapsed]="immersive.active()">
       <div class="chrome-inner" [class.clip]="immersive.active() || immersive.animating()">
         <app-page-header class="block"></app-page-header>

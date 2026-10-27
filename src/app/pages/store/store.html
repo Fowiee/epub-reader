@@ -1,0 +1,91 @@
+<div class="min-h-screen bg-surface-white dark:bg-surface-white-dark px-4 py-6 md:px-8">
+  <!-- Buscador -->
+  <div class="relative mb-4">
+    <i class="pi pi-search absolute left-3 top-1/2 -translate-y-1/2 text-muted dark:text-muted-dark"></i>
+    <input type="text" [value]="query()" (input)="query.set($any($event.target).value)" (keydown.enter)="search()"
+      placeholder="Buscar en Project Gutenberg… (Enter)"
+      class="w-full rounded-lg border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark py-2 pl-9 pr-3 text-sm text-main dark:text-main-dark placeholder:text-muted dark:placeholder:text-muted-dark" />
+  </div>
+
+  <!-- Temas -->
+  <div class="flex flex-wrap gap-2 mb-3">
+    @for (t of topics; track t.label) {
+    <button type="button" (click)="setTopic(t.value)" class="rounded-full px-4 py-1.5 text-sm border transition-colors"
+      [class]="topic() === t.value
+          ? 'bg-blue-soft text-blue border-blue dark:bg-blue-soft-dark dark:text-blue-dark dark:border-blue-dark'
+          : 'bg-surface-alt dark:bg-surface-alt-dark text-muted dark:text-muted-dark border-border dark:border-border-dark'">
+      {{ t.label }}
+    </button>
+    }
+  </div>
+
+  <!-- Idioma -->
+  <div class="flex flex-wrap gap-2 mb-5">
+    @for (l of langs; track l.label) {
+    <button type="button" (click)="setLang(l.value)" class="rounded-full px-3 py-1 text-xs border transition-colors"
+      [class]="lang() === l.value
+          ? 'bg-blue-soft text-blue border-blue dark:bg-blue-soft-dark dark:text-blue-dark dark:border-blue-dark'
+          : 'bg-surface-alt dark:bg-surface-alt-dark text-muted dark:text-muted-dark border-border dark:border-border-dark'">
+      {{ l.label }}
+    </button>
+    }
+  </div>
+
+  @if (error()) {
+  <p class="text-xs text-danger dark:text-danger-dark mb-4">{{ error() }}</p>
+  }
+
+  @if (loading() && results().length === 0) {
+  <p class="py-16 text-center text-sm text-muted dark:text-muted-dark">Buscando…</p>
+  } @else if (results().length === 0) {
+  <p class="py-16 text-center text-sm text-muted dark:text-muted-dark">Sin resultados.</p>
+  } @else {
+  <p class="mb-3 text-xs text-muted dark:text-muted-dark">{{ total() }} resultados</p>
+
+  <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+    @for (book of results(); track book.id) {
+    <div
+      class="flex gap-3 rounded-xl border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark p-3">
+      @if (book.coverUrl) {
+      <img [src]="book.coverUrl" alt="" loading="lazy" class="h-28 w-20 shrink-0 rounded object-cover" />
+      } @else {
+      <div
+        class="flex h-28 w-20 shrink-0 items-center justify-center rounded bg-surface-white dark:bg-surface-white-dark">
+        <i class="pi pi-book text-muted dark:text-muted-dark"></i>
+      </div>
+      }
+
+      <div class="flex min-w-0 flex-1 flex-col">
+        <p class="line-clamp-2 text-sm font-semibold text-main dark:text-main-dark">{{ book.title }}</p>
+        <p class="truncate text-xs text-muted dark:text-muted-dark">{{ book.authors.join(', ') }}</p>
+        @if (book.bookshelves.length > 0) {
+        <p class="mt-1 truncate text-xs text-muted dark:text-muted-dark">{{ book.bookshelves[0] }}</p>
+        }
+
+        <div class="mt-auto pt-2">
+          @if (owned().has(book.id)) {
+          <span class="text-xs font-semibold text-blue dark:text-blue-dark">
+            <i class="pi pi-check mr-1"></i>En tu biblioteca
+          </span>
+          } @else {
+          <button type="button" (click)="download(book)" [disabled]="downloading().has(book.id)"
+            class="rounded-lg bg-blue dark:bg-blue-dark px-3 py-1.5 text-xs font-semibold text-white dark:text-surface-white-dark disabled:opacity-50">
+            @if (downloading().has(book.id)) { Descargando… } @else { <i class="pi pi-download mr-1"></i>Descargar }
+          </button>
+          }
+        </div>
+      </div>
+    </div>
+    }
+  </div>
+
+  @if (next()) {
+  <div class="mt-6 flex justify-center">
+    <button type="button" (click)="loadMore()" [disabled]="loading()"
+      class="rounded-lg border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark px-4 py-2 text-sm text-main dark:text-main-dark disabled:opacity-50">
+      {{ loading() ? 'Cargando…' : 'Cargar más' }}
+    </button>
+  </div>
+  }
+  }
+</div>

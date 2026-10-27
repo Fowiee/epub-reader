@@ -9,3 +9,9 @@ export interface ReaderFont {
   label: string;
   css: string | null;
 }
+
+export interface ReaderStyle {
+  isDark: boolean;
+  fontFamily: string | null;
+  lineHeight: number | null;
+}

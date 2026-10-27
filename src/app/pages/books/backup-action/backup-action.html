@@ -1,0 +1,30 @@
+<div class="rounded-xl border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark p-4">
+  <p class="mb-1 text-sm font-semibold text-main dark:text-main-dark">Respaldo de biblioteca</p>
+  <p class="mb-3 text-xs text-muted dark:text-muted-dark">
+    Guarda tus libros, progreso, marcadores y subrayados en un zip para pasarlos a otro teléfono.
+  </p>
+
+  <div class="flex flex-wrap gap-2">
+    <button type="button" (click)="export()" [disabled]="busy() !== null"
+      class="rounded-lg bg-blue dark:bg-blue-dark px-4 py-2 text-sm font-semibold text-white dark:text-surface-white-dark disabled:opacity-50">
+      @if (busy() === 'export') { Generando… } @else { <i class="pi pi-download mr-1"></i>Descargar todo }
+    </button>
+
+    <label
+      class="cursor-pointer rounded-lg border border-border dark:border-border-dark bg-surface-white dark:bg-surface-white-dark px-4 py-2 text-sm font-semibold text-main dark:text-main-dark"
+      [class.opacity-50]="busy() !== null" [class.pointer-events-none]="busy() !== null">
+      @if (busy() === 'restore') { Restaurando… } @else { <i class="pi pi-upload mr-1"></i>Restaurar zip }
+      <input type="file" accept=".zip,application/zip" class="hidden" (change)="onFileChosen($event)" />
+    </label>
+  </div>
+
+  @if (progress(); as p) {
+    <p class="mt-3 text-xs text-muted dark:text-muted-dark">{{ p.done }} / {{ p.total }} libros</p>
+  }
+  @if (message()) {
+    <p class="mt-3 text-xs"
+      [class]="isError() ? 'text-danger dark:text-danger-dark' : 'text-green dark:text-green-dark'">
+      {{ message() }}
+    </p>
+  }
+</div>

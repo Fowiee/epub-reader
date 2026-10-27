@@ -1,7 +1,9 @@
-import { Injectable, NgZone } from '@angular/core';
+import { Injectable, NgZone, inject } from '@angular/core';
 import ePub, { Book, Rendition, NavItem } from 'epubjs';
 import { EpubPageThumbnailsService } from './epub-page-thumbnails.service';
 import { ReaderFont } from '../models/common.model';
+import { ReaderStyle } from '../models/common.model';
+import { BASE_THEME_RULES, buildThemeCss } from './reader-theme.service';
 
 export interface ReaderLocation {
   cfi: string;
@@ -18,141 +20,131 @@ export const READER_FONTS: ReaderFont[] = [
   { id: 'cursive', label: 'Cursiva', css: "'Segoe Script', 'Brush Script MT', 'Comic Sans MS', cursive" },
 ];
 
+const OPEN_TIMEOUT_MS = 15000;
+const THEME_STYLE_ID = 'app-theme-style';
+
+/** Lo mínimo que usamos del objeto Contents de epub.js (su tipado no coincide con el runtime). */
+interface ContentsLike {
+  document?: Document;
+  window?: Window;
+}
+
 @Injectable({ providedIn: 'root' })
 export class EpubReaderService {
+  private zone = inject(NgZone);
+  private thumbnails = inject(EpubPageThumbnailsService);
+
   private book?: Book;
   private rendition?: Rendition;
-
-  constructor(
-    private zone: NgZone,
-    private thumbnailsService: EpubPageThumbnailsService // nuevo
-  ) { }
+  private relayoutTimer?: ReturnType<typeof setTimeout>;
 
   /**
-   * Abre un EPUB a partir de sus bytes en memoria y lo renderiza dentro
-   * del elemento dado. Llamar destroy() antes de abrir uno nuevo si ya
-   * había un libro cargado.
+   * Fuente de verdad del estilo: se usa para pintar la página visible y
+   * para repintar cada página nueva que epub.js renderice.
    */
+  private style: ReaderStyle = { isDark: false, fontFamily: null, lineHeight: null };
+
+  // ───────────────────────── Apertura ─────────────────────────
+
+  /** Abre un EPUB desde sus bytes y lo renderiza en `container`. Reemplaza cualquier libro abierto. */
   async open(data: ArrayBuffer, container: HTMLElement, startCfi?: string): Promise<void> {
-    this.book = ePub(data);
+    this.destroy();
+
+    const book = ePub(data);
+    this.book = book;
+    const watcher = this.watchEpubErrors();
+
     try {
-      await Promise.race([
-        this.doOpen(container, startCfi),
-        this.watchForUncaughtEpubErrors(),
-        this.timeoutAfter(15000),
-      ]); this.thumbnailsService.attach(this.book);
+      await withTimeout(
+        Promise.race([this.render(book, container, startCfi), watcher.failure]),
+        OPEN_TIMEOUT_MS
+      );
+      this.thumbnails.attach(book);
+    } catch (err) {
+      this.destroy();
+      throw err;
     } finally {
-      this.stopWatchingForUncaughtEpubErrors();
+      watcher.stop();
     }
   }
 
+  private async render(book: Book, container: HTMLElement, startCfi?: string): Promise<void> {
+    await book.ready;
 
-  private async doOpen(container: HTMLElement, startCfi?: string): Promise<void> {
-    await this.book!.ready;
-
-    // Chequeo proactivo: si algún ítem del spine no tiene href resuelto,
-    // el EPUB está mal armado (idref sin su manifest correspondiente) y
-    // epub.js va a reventar apenas intente renderizarlo. Mejor cortar acá
-    // con un mensaje claro que dejar que explote en medio del render.
-    const spineItems: any[] = (this.book as any).spine?.items ?? [];
-    const hasInvalidSpineItem = spineItems.some((item) => !item.href);
-    if (spineItems.length === 0 || hasInvalidSpineItem) {
+    // Si algún ítem del spine no tiene href, el EPUB está mal armado y epub.js
+    // reventaría en pleno render. Mejor cortar aquí con un error claro.
+    const spineItems: any[] = (book as any).spine?.items ?? [];
+    if (spineItems.length === 0 || spineItems.some((item) => !item.href)) {
       throw new Error('EPUB_CORRUPTO');
     }
 
-    this.rendition = this.book!.renderTo(container, {
+    const rendition = book.renderTo(container, {
       width: '100%',
       height: '100%',
       flow: 'paginated',
-      // 'none' fuerza una sola columna: en pantallas anchas 'auto' puede
-      // generar dos columnas más anchas que el contenedor y producir
-      // scroll horizontal, poco predecible en apps móviles con Capacitor.
+      // 'none' fuerza una sola columna: con 'auto' en pantallas anchas pueden
+      // salir dos columnas más anchas que el contenedor y aparecer scroll horizontal.
       spread: 'none',
     });
+    this.rendition = rendition;
 
-    // Se aplica siempre, sin importar el tema claro/oscuro activo
-    // (se combina con él en vez de reemplazarlo).
-    this.rendition.themes.default(this.baseThemeRules);
+    rendition.themes.default(BASE_THEME_RULES);
 
-    // No usamos themes.register()/select() para claro/oscuro: en la
-    // práctica resultó inconsistente (funcionaba el primer cambio y se
-    // quedaba pegado en los siguientes, por cómo epub.js reutiliza o no
-    // su <style> interno según la versión). En su lugar, mantenemos
-    // nosotros un único <style id="app-theme-style"> por página, que
-    // reemplazamos por completo en cada cambio de tema y que se vuelve a
-    // aplicar automáticamente cada vez que epub.js renderiza una página
-    // nueva (cambio de capítulo, avance/retroceso).
-    this.rendition.hooks.content.register((contents: any) => {
-      this.applyThemeToContent(contents);
-    });
+    // No usamos themes.register()/select(): era inconsistente entre cambios de tema.
+    // Mantenemos un único <style id="app-theme-style"> por página y lo reemplazamos entero.
+    rendition.hooks.content.register((contents: ContentsLike) => this.applyStyle(contents));
 
-    if (startCfi) {
-      await this.rendition.display(startCfi);
-    } else {
-      await this.rendition.display();
-    }
-  }
-
-  private errorListener?: (event: ErrorEvent) => void;
-  private rejectionListener?: (event: PromiseRejectionEvent) => void;
-
-  /**
-   * Convierte en un rechazo real de promesa los errores que epub.js deja
-   * sueltos (throws síncronos dentro de sus propios callbacks internos de
-   * render, que no forman parte de la cadena de promesas que awaiteamos).
-   * Sin esto, esos errores solo aparecen en consola y open() nunca se
-   * entera de que algo salió mal.
-   */
-  private watchForUncaughtEpubErrors(): Promise<never> {
-    return new Promise((_, reject) => {
-      this.errorListener = (event: ErrorEvent) => {
-        if (this.looksLikeEpubJsError(event.message)) {
-          event.preventDefault();
-          reject(new Error('EPUB_CORRUPTO'));
-        }
-      };
-      this.rejectionListener = (event: PromiseRejectionEvent) => {
-        if (this.looksLikeEpubJsError(event.reason?.message)) {
-          event.preventDefault();
-          reject(new Error('EPUB_CORRUPTO'));
-        }
-      };
-      window.addEventListener('error', this.errorListener);
-      window.addEventListener('unhandledrejection', this.rejectionListener);
-    });
-  }
-
-  private stopWatchingForUncaughtEpubErrors(): void {
-    if (this.errorListener) window.removeEventListener('error', this.errorListener);
-    if (this.rejectionListener) window.removeEventListener('unhandledrejection', this.rejectionListener);
-    this.errorListener = undefined;
-    this.rejectionListener = undefined;
-  }
-
-  private looksLikeEpubJsError(message?: string): boolean {
-    if (!message) return false;
-    return message.includes('pathString is undefined') || message.includes('indexOf');
-  }
-
-  private timeoutAfter(ms: number): Promise<never> {
-    return new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('EPUB_TIMEOUT')), ms);
-    });
+    await rendition.display(startCfi);
   }
 
   /**
-   * Suscribe un callback al cambio de ubicación (se dispara en cada
-   * cambio de página). Envuelto en NgZone para que Angular detecte
-   * el cambio, ya que epub.js emite estos eventos desde dentro
-   * del iframe, fuera de la zona de Angular.
+   * Convierte en rechazo de promesa los errores que epub.js deja sueltos
+   * (throws síncronos dentro de sus callbacks internos de render), que de
+   * otro modo solo aparecen en consola sin que open() se entere.
    */
+  private watchEpubErrors(): { failure: Promise<never>; stop: () => void } {
+    let stop = () => { };
+
+    const failure = new Promise<never>((_, reject) => {
+      const check = (message: string | undefined, event: Event) => {
+        if (!isEpubJsError(message)) return;
+        event.preventDefault();
+        reject(new Error('EPUB_CORRUPTO'));
+      };
+      const onError = (e: ErrorEvent) => check(e.message, e);
+      const onRejection = (e: PromiseRejectionEvent) => check(e.reason?.message, e);
+
+      window.addEventListener('error', onError);
+      window.addEventListener('unhandledrejection', onRejection);
+      stop = () => {
+        window.removeEventListener('error', onError);
+        window.removeEventListener('unhandledrejection', onRejection);
+      };
+    });
+
+    return { failure, stop: () => stop() };
+  }
+
+  destroy(): void {
+    clearTimeout(this.relayoutTimer);
+    this.rendition?.destroy();
+    this.book?.destroy();
+    this.rendition = undefined;
+    this.book = undefined;
+  }
+
+  // ───────────────────────── Eventos ─────────────────────────
+  // epub.js emite desde dentro del iframe, fuera de la zona de Angular,
+  // por eso todos los callbacks se envuelven en zone.run().
+
   onLocationChanged(callback: (location: ReaderLocation) => void): void {
-    if (!this.rendition || !this.book) return;
+    const { rendition, book } = this;
+    if (!rendition || !book) return;
 
-    this.rendition.on('relocated', (location: any) => {
+    rendition.on('relocated', (location: any) => {
       this.zone.run(() => {
         const cfi: string = location.start.cfi;
-        const percentage = this.book!.locations.percentageFromCfi(cfi) * 100;
+        const percentage = book.locations.percentageFromCfi(cfi) * 100;
         callback({ cfi, percentage: Math.round(percentage * 10) / 10 });
       });
     });
@@ -160,19 +152,27 @@ export class EpubReaderService {
 
   /** Se dispara cuando el usuario selecciona texto dentro del libro. */
   onTextSelected(callback: (sel: { cfiRange: string; text: string }) => void): void {
-    if (!this.rendition) return;
-    this.rendition.on('selected', (cfiRange: string) => {
+    this.rendition?.on('selected', (cfiRange: string) => {
       const text = this.rendition?.getRange(cfiRange)?.toString().trim() ?? '';
       if (!text) return;
       this.zone.run(() => callback({ cfiRange, text }));
     });
   }
 
-  clearSelection(): void {
-    const contents: any = this.rendition?.getContents();
-    const list: any[] = Array.isArray(contents) ? contents : contents ? [contents] : [];
-    list.forEach((c) => c.window?.getSelection()?.removeAllRanges());
+  /** Toque simple (ignora enlaces y toques que cierran una selección). */
+  onTap(callback: () => void): void {
+    this.rendition?.on('click', (e: MouseEvent, contents: ContentsLike) => {
+      if (contents?.window?.getSelection()?.toString()) return;
+      if ((e.target as HTMLElement | null)?.closest?.('a')) return;
+      this.zone.run(callback);
+    });
   }
+
+  clearSelection(): void {
+    this.contents().forEach((c) => c.window?.getSelection()?.removeAllRanges());
+  }
+
+  // ───────────────────────── Subrayados ─────────────────────────
 
   addHighlight(cfiRange: string, color: string, onClick: () => void): void {
     this.rendition?.annotations.highlight(
@@ -188,6 +188,8 @@ export class EpubReaderService {
     this.rendition?.annotations.remove(cfiRange, 'highlight');
   }
 
+  // ───────────────────────── Navegación ─────────────────────────
+
   async next(): Promise<void> {
     await this.rendition?.next();
   }
@@ -201,9 +203,8 @@ export class EpubReaderService {
   }
 
   /**
-   * Genera el índice de ubicaciones necesario para calcular porcentajes
-   * de progreso. Es costoso (recorre todo el libro), así que llámalo una
-   * sola vez por sesión de lectura, después de abrir el libro.
+   * Genera el índice de ubicaciones para calcular porcentajes. Es costoso
+   * (recorre todo el libro): llámalo una vez por sesión de lectura.
    */
   async generateLocations(): Promise<void> {
     await this.book?.locations.generate(1024);
@@ -214,12 +215,8 @@ export class EpubReaderService {
     return navigation?.toc ?? [];
   }
 
-  /** Metadata básica (título, autor, portada) sin necesidad de renderizar nada. */
-  async getMetadata(): Promise<{
-    title: string;
-    author: string;
-    coverUrl: string | null;
-  }> {
+  /** Metadata básica sin necesidad de renderizar nada. */
+  async getMetadata(): Promise<{ title: string; author: string; coverUrl: string | null }> {
     if (!this.book) throw new Error('No hay ningún libro abierto.');
     const metadata = await this.book.loaded.metadata;
     let coverUrl: string | null = null;
@@ -228,87 +225,28 @@ export class EpubReaderService {
     } catch {
       coverUrl = null;
     }
-    return {
-      title: metadata.title,
-      author: metadata.creator,
-      coverUrl,
-    };
+    return { title: metadata.title, author: metadata.creator, coverUrl };
   }
 
-  /** Ajusta el tamaño de fuente en caliente (útil para el selector de tema/lectura). */
+  // ───────────────────────── Apariencia ─────────────────────────
+
+  setDarkMode(isDark: boolean): void {
+    this.updateStyle({ isDark });
+  }
+
+  setFontFamily(fontFamily: string | null): void {
+    this.updateStyle({ fontFamily });
+    this.relayout();
+  }
+
+  setLineHeight(lineHeight: number | null): void {
+    this.updateStyle({ lineHeight });
+    this.relayout();
+  }
+
+  /** Ajusta el tamaño de fuente en caliente. */
   setFontSize(percent: number): void {
     this.rendition?.themes.fontSize(`${percent}%`);
-  }
-
-  destroy(): void {
-    this.stopWatchingForUncaughtEpubErrors();
-    this.rendition?.destroy();
-    this.book?.destroy();
-    this.rendition = undefined;
-    this.book = undefined;
-  }
-
-  // Reglas que aplican siempre, sin importar el tema claro/oscuro.
-  // Ya NO tocan overflow de html/body: eso rompía el mecanismo interno
-  // de paginación de epub.js (que ya evita el scroll por su cuenta).
-  // Solo cubrimos el caso borde real: que un elemento puntual (imagen,
-  // tabla, bloque de código) se desborde de los límites de una página.
-  private readonly baseThemeRules = {
-    'img, svg': {
-      'max-width': '100% !important',
-      'max-height': '100% !important',
-      'object-fit': 'contain !important',
-    },
-    table: {
-      'max-width': '100% !important',
-    },
-    pre: {
-      'white-space': 'pre-wrap !important',
-      'word-wrap': 'break-word !important',
-    },
-  };
-
-  private readonly lightThemeRules = {
-    body: {
-      background: '#f6efdf !important',
-      color: '#33291f !important',
-    },
-    'a, a:link': {
-      color: '#9a6a35 !important',
-    },
-  };
-
-  private readonly darkThemeRules = {
-    body: {
-      background: '#18181a !important',
-      color: '#d8d8d4 !important',
-    },
-    'a, a:link': {
-      color: '#5fd3e8 !important',
-    },
-  };
-
-
-  private fontFamily: string | null = null;
-  private lineHeight: number | null = null;
-  private relayoutTimer?: ReturnType<typeof setTimeout>;
-
-  private reapplyTheme(): void {
-    const contents: any = this.rendition?.getContents();
-    const list: any[] = Array.isArray(contents) ? contents : contents ? [contents] : [];
-    list.forEach((c) => this.applyThemeToContent(c));
-  }
-
-  setFontFamily(css: string | null): void {
-    this.fontFamily = css;
-    this.reapplyTheme();
-    this.relayout();
-  }
-
-  setLineHeight(value: number | null): void {
-    this.lineHeight = value;
-    this.reapplyTheme();
-    this.relayout();
   }
 
   /** Re-pagina el libro (con debounce, para que los botones +/- no lo disparen en cada toque). */
@@ -316,75 +254,51 @@ export class EpubReaderService {
     clearTimeout(this.relayoutTimer);
     this.relayoutTimer = setTimeout(() => window.dispatchEvent(new Event('resize')), delay);
   }
-  // Estado actual del tema, independiente de epub.js: es la fuente de
-  // verdad que usamos tanto para pintar la página visible como para
-  // repintar cada página nueva que epub.js vaya renderizando.
-  private isDarkMode = false;
 
-  setDarkMode(isDark: boolean): void {
-    this.isDarkMode = isDark;
-    if (!this.rendition) return;
+  /** Re-maqueta tras cambiar el tamaño del contenedor. Espera la transición de header/footer (280 ms). */
+  refreshLayout(): void {
+    this.relayout(300);
+  }
 
-    // El tipado de epubjs para getContents() no coincide con el runtime
-    // en todas las versiones (a veces es un Contents suelto, a veces un
-    // arreglo), así que normalizamos antes de iterar.
-    const contents: any = this.rendition.getContents();
-    const contentsList: any[] = Array.isArray(contents) ? contents : contents ? [contents] : [];
-    contentsList.forEach((content) => this.applyThemeToContent(content));
+  private updateStyle(patch: Partial<ReaderStyle>): void {
+    this.style = { ...this.style, ...patch };
+    this.contents().forEach((c) => this.applyStyle(c));
   }
 
   /**
-   * Inyecta (o reemplaza) un único <style> con las reglas del tema actual
-   * dentro del documento del iframe de esa página. Al usar siempre el
-   * mismo id, cada llamada REEMPLAZA el contenido anterior en vez de
-   * acumular <style> compitiendo entre sí, que era la causa de que el
-   * segundo cambio de tema (y siguientes) no se reflejara.
+   * Inyecta o reemplaza un único <style> en el iframe de la página. Con el mismo id,
+   * cada llamada REEMPLAZA el contenido en vez de acumular estilos compitiendo.
    */
-  private applyThemeToContent(content: any): void {
-    const doc: Document | undefined = content?.document;
+  private applyStyle(content: ContentsLike): void {
+    const doc = content?.document;
     if (!doc) return;
 
-    const rules = this.isDarkMode ? this.darkThemeRules : this.lightThemeRules;
-    let css = this.rulesToCss(rules);
-    if (this.fontFamily) {
-      css += `\nbody, body * { font-family: ${this.fontFamily} !important; }`;
-    }
-    if (this.lineHeight) {
-      css += `\nbody, body * { line-height: ${this.lineHeight} !important; }`;
-    }
-
-    let styleEl = doc.getElementById('app-theme-style') as HTMLStyleElement | null;
+    let styleEl = doc.getElementById(THEME_STYLE_ID) as HTMLStyleElement | null;
     if (!styleEl) {
       styleEl = doc.createElement('style');
-      styleEl.id = 'app-theme-style';
+      styleEl.id = THEME_STYLE_ID;
       doc.head?.appendChild(styleEl);
     }
-    styleEl.textContent = css;
-  }
-  private rulesToCss(rules: Record<string, Record<string, string>>): string {
-    return Object.entries(rules)
-      .map(([selector, props]) => {
-        const body = Object.entries(props)
-          .map(([prop, value]) => `${prop}: ${value};`)
-          .join(' ');
-        return `${selector} { ${body} }`;
-      })
-      .join('\n');
+    styleEl.textContent = buildThemeCss(this.style);
   }
 
-  /** Toque simple dentro del libro (ignora enlaces y toques que cierran una selección). */
-  onTap(callback: () => void): void {
-    if (!this.rendition) return;
-    this.rendition.on('click', (e: MouseEvent, contents: any) => {
-      if (contents?.window?.getSelection()?.toString()) return;
-      if ((e.target as HTMLElement | null)?.closest?.('a')) return;
-      this.zone.run(callback);
-    });
+  /** getContents() a veces devuelve un objeto y a veces un arreglo según la versión de epub.js. */
+  private contents(): ContentsLike[] {
+    const c: any = this.rendition?.getContents();
+    return Array.isArray(c) ? c : c ? [c] : [];
   }
+}
 
-  /** Re-maqueta el libro tras cambiar el tamaño del contenedor, conservando la posición. */
-  refreshLayout(): void {
-    // Espera a que termine la transición de header/footer (280 ms).
-    setTimeout(() => window.dispatchEvent(new Event('resize')), 300);
-  }
+// ── Helpers ───────────────────────────────────────────────────────────
+
+function isEpubJsError(message?: string): boolean {
+  return !!message && (message.includes('pathString is undefined') || message.includes('indexOf'));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('EPUB_TIMEOUT')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }

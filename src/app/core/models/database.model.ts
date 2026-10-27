@@ -11,6 +11,8 @@ export interface Book {
   lastReadAt?: number;
   finishedAt?: number;
   progress?: number;
+  folderId?: number | null;
+  gutenbergId?: number;   // ← nueva
 }
 
 export interface ReadingProgress {
@@ -38,3 +40,10 @@ export interface Highlight {
   color: string;
   createdAt: number;
 }
+export interface Folder {
+  id: number;
+  name: string;
+  createdAt: number;
+  bookCount: number;
+}
+

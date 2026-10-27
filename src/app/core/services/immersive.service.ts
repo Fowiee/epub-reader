@@ -1,4 +1,11 @@
 import { Injectable, signal } from '@angular/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+interface ImmersivePlugin {
+  enter(): Promise<void>;
+  exit(): Promise<void>;
+}
+const Immersive = registerPlugin<ImmersivePlugin>('Immersive');
 
 export const IMMERSIVE_DURATION_MS = 280;
 
@@ -25,5 +32,9 @@ export class ImmersiveService {
       () => this._animating.set(false),
       IMMERSIVE_DURATION_MS + 20
     );
+
+    if (Capacitor.isNativePlatform()) {
+      (value ? Immersive.enter() : Immersive.exit()).catch(() => {});
+    }
   }
 }
