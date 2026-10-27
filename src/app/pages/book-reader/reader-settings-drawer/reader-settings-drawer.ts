@@ -1,70 +1,46 @@
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, model, output } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { DrawerModule } from 'primeng/drawer';
 import { SliderModule } from 'primeng/slider';
-import { FormsModule } from '@angular/forms';
 import { READER_FONTS } from '../../../core/services/epub-reader.service';
+import { ReaderPrefsValue, fontCss } from '../reader-preferences/reader-preferences';
+
+const LIMITS = {
+  fontSize: { min: 70, max: 200, step: 10 },
+  lineHeight: { min: 1.2, max: 2.2, step: 0.1 },
+  margin: { min: 0, max: 48, step: 8 },
+} as const;
+
+type NumericKey = keyof typeof LIMITS;
 
 @Component({
   selector: 'app-reader-settings-drawer',
   standalone: true,
   imports: [DrawerModule, SliderModule, FormsModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './reader-settings-drawer.html',
 })
 export class ReaderSettingsDrawer {
-  @Input() open = false;
-  @Output() openChange = new EventEmitter<boolean>();
+  readonly open = model(false);
+  readonly settings = input.required<ReaderPrefsValue>();
+  readonly finished = input(false);
 
-  @Input() fontSize = 100;
-  @Output() fontSizeChange = new EventEmitter<number>();
+  readonly patch = output<Partial<ReaderPrefsValue>>();
+  readonly finishedChange = output<boolean>();
 
-  @Input() finished = false;
-  @Output() finishedChange = new EventEmitter<boolean>();
-  readonly fonts = READER_FONTS;
+  protected readonly fonts = READER_FONTS;
+  protected readonly limits = LIMITS;
 
-  @Input() fontId = 'original';
-  @Output() fontIdChange = new EventEmitter<string>();
+  protected readonly fontSize = computed(() => this.settings().fontSize);
+  protected readonly fontId = computed(() => this.settings().fontId);
+  protected readonly lineHeight = computed(() => this.settings().lineHeight);
+  protected readonly margin = computed(() => this.settings().margin);
+  protected readonly currentFontCss = computed(() => fontCss(this.fontId()));
 
-  @Input() lineHeight = 1.5;
-  @Output() lineHeightChange = new EventEmitter<number>();
-
-  @Input() margin = 16;
-  @Output() marginChange = new EventEmitter<number>();
-
-  decreaseLineHeight(): void {
-    this.lineHeightChange.emit(Math.max(1.2, Math.round((this.lineHeight - 0.1) * 10) / 10));
-  }
-  increaseLineHeight(): void {
-    this.lineHeightChange.emit(Math.min(2.2, Math.round((this.lineHeight + 0.1) * 10) / 10));
-  }
-  decreaseMargin(): void {
-    this.marginChange.emit(Math.max(0, this.margin - 8));
-  }
-  increaseMargin(): void {
-    this.marginChange.emit(Math.min(48, this.margin + 8));
-  }
-
-  onOpenChange(value: boolean): void {
-    this.open = value;
-    this.openChange.emit(value);
-  }
-
-  close(): void {
-    this.onOpenChange(false);
-  }
-
-  increaseFontSize(): void {
-    this.fontSizeChange.emit(Math.min(200, this.fontSize + 10));
-  }
-
-  decreaseFontSize(): void {
-    this.fontSizeChange.emit(Math.max(70, this.fontSize - 10));
-  }
-
-  toggleFinished(): void {
-    this.finishedChange.emit(!this.finished);
-  }
-
-  get currentFontCss(): string | null {
-    return this.fonts.find((f) => f.id === this.fontId)?.css ?? null;
+  /** Sube o baja un ajuste numérico respetando sus límites. */
+  protected nudge(key: NumericKey, direction: 1 | -1): void {
+    const { min, max, step } = LIMITS[key];
+    const next = Math.round((this.settings()[key] + direction * step) * 10) / 10;
+    this.patch.emit({ [key]: Math.min(max, Math.max(min, next)) } as Partial<ReaderPrefsValue>);
   }
 }

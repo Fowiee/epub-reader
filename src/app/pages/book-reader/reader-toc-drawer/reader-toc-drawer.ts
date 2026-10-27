@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, model, output } from '@angular/core';
 import { DrawerModule } from 'primeng/drawer';
 import { NavItem } from 'epubjs';
 import { Bookmark } from '../../../core/models/database.model';
@@ -7,24 +7,14 @@ import { Bookmark } from '../../../core/models/database.model';
   selector: 'app-reader-toc-drawer',
   standalone: true,
   imports: [DrawerModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './reader-toc-drawer.html',
 })
 export class ReaderTocDrawer {
-  @Input() open = false;
-  @Output() openChange = new EventEmitter<boolean>();
+  readonly open = model(false);
+  readonly toc = input<NavItem[]>([]);
+  readonly bookmarks = input<Bookmark[]>([]);
 
-  @Input() toc: NavItem[] = [];
-  @Input() bookmarks: Bookmark[] = [];
-
-  @Output() tocItemSelected = new EventEmitter<NavItem>();
-  @Output() bookmarkSelected = new EventEmitter<Bookmark>();
-
-  onOpenChange(value: boolean): void {
-    this.open = value;
-    this.openChange.emit(value);
-  }
-
-  close(): void {
-    this.onOpenChange(false);
-  }
+  readonly tocItemSelected = output<NavItem>();
+  readonly bookmarkSelected = output<Bookmark>();
 }

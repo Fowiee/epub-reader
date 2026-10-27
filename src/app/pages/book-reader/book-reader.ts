@@ -1,29 +1,30 @@
 import {
-  Component, OnInit, OnDestroy, ElementRef, ViewChild,
-  signal, computed, effect, inject, NgZone,
+  ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, ViewChild,
+  effect, inject, signal,
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
-import { ButtonModule } from 'primeng/button';
 import { NavItem } from 'epubjs';
 import { App } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
 
-import { EpubReaderService, ReaderLocation, READER_FONTS } from '../../core/services/epub-reader.service';
+import { EpubReaderService } from '../../core/services/epub-reader.service';
 import { BookService } from '../../core/services/book.service';
 import { FileImportService } from '../../core/services/file-import.service';
 import { ReadingProgressService } from '../../core/services/reading-progress.service';
-import { BookmarkService } from '../../core/services/book-mark.service';
 import { ThemeService } from '../../core/services/theme.service';
 import { PageTitleService } from '../../core/services/page-title.service';
 import { ImmersiveService } from '../../core/services/immersive.service';
-import { SettingsService, DEFAULT_READER_SETTINGS } from '../../core/services/settings.service';
 import { ScreenAwakeService } from '../../core/services/screen-awake.service';
-import { EpubPageThumbnailsService } from '../../core/services/epub-page-thumbnails.service';
+import { Bookmark } from '../../core/models/database.model';
 import { ReaderTocDrawer } from './reader-toc-drawer/reader-toc-drawer';
 import { ReaderSettingsDrawer } from './reader-settings-drawer/reader-settings-drawer';
 import { ReaderHighlights } from './reader-highlights/reader-highlights';
+import { HighlightBar } from './reader-highlights/highlight-bar';
 import { ReaderProgress } from './reader-progress/reader-progress';
-import { Book, Bookmark } from '../../core/models/database.model';
+import { ReaderPreferences } from './reader-preferences/reader-preferences';
+import { ReaderPosition } from './reader-position/reader-position';
+import { ReaderBookmarks } from './reader-bookmarks/reader-bookmarks';
+import { ReaderStatus } from './reader-status/reader-status';
 
 const OPEN_ERRORS: Record<string, string> = {
   EPUB_CORRUPTO: 'Este archivo EPUB está dañado o tiene un formato no compatible.',
@@ -31,94 +32,59 @@ const OPEN_ERRORS: Record<string, string> = {
 };
 const DEFAULT_OPEN_ERROR = 'No se pudo abrir este libro. El archivo podría estar dañado.';
 
-const fontCss = (id: string) => READER_FONTS.find((f) => f.id === id)?.css ?? null;
-
 @Component({
   selector: 'app-book-reader',
   standalone: true,
-  imports: [ButtonModule, ReaderTocDrawer, ReaderSettingsDrawer],
-  providers: [ReaderHighlights, ReaderProgress], // una instancia por lector abierto
+  imports: [ReaderStatus, HighlightBar, ReaderTocDrawer, ReaderSettingsDrawer],
+  // una instancia de cada uno por lector abierto
+  providers: [ReaderHighlights, ReaderProgress, ReaderPreferences, ReaderPosition, ReaderBookmarks],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './book-reader.html',
   styleUrl: './book-reader.css',
 })
 export class BookReader implements OnInit, OnDestroy {
+  // static: se lee en ngOnInit
   @ViewChild('readerContainer', { static: true }) readerContainer!: ElementRef<HTMLElement>;
 
-  private route = inject(ActivatedRoute);
-  private router = inject(Router);
-  private zone = inject(NgZone);
-  private epubReader = inject(EpubReaderService);
-  private thumbnails = inject(EpubPageThumbnailsService);
-  private themeService = inject(ThemeService);
-  private pageTitleService = inject(PageTitleService);
-  private immersive = inject(ImmersiveService);
-  private screenAwake = inject(ScreenAwakeService);
-  private settingsService = inject(SettingsService);
-  private bookService = inject(BookService);
-  private fileImportService = inject(FileImportService);
-  private readingProgressService = inject(ReadingProgressService);
-  private bookmarkService = inject(BookmarkService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly epubReader = inject(EpubReaderService);
+  private readonly themeService = inject(ThemeService);
+  private readonly pageTitle = inject(PageTitleService);
+  private readonly immersive = inject(ImmersiveService);
+  private readonly screenAwake = inject(ScreenAwakeService);
+  private readonly bookService = inject(BookService);
+  private readonly fileImport = inject(FileImportService);
+  private readonly readingProgress = inject(ReadingProgressService);
 
-  readonly highlights = inject(ReaderHighlights);
-  private progress = inject(ReaderProgress);
+  protected readonly highlights = inject(ReaderHighlights);
+  protected readonly prefs = inject(ReaderPreferences);
+  protected readonly position = inject(ReaderPosition);
+  protected readonly bookmarks = inject(ReaderBookmarks);
+  private readonly progress = inject(ReaderProgress);
 
-  // Libro
-  book = signal<Book | null>(null);
-  finished = signal(false);
-  toc = signal<NavItem[]>([]);
-  bookmarks = signal<Bookmark[]>([]);
-  isLoading = signal(true);
-  errorMessage = signal<string | null>(null);
-
-  // Posición
-  progressPercentage = signal(0);
-  currentCfi = signal<string | null>(null);
-  pageCfis = signal<string[]>([]);
-  currentPageIndex = signal(-1);
-
-  // UI
-  isTocOpen = signal(false);
-  isSettingsOpen = signal(false);
-  isCarouselOpen = signal(false);
-
-  // Ajustes de lectura (persistidos en SQLite)
-  fontSize = signal(DEFAULT_READER_SETTINGS.fontSize);
-  fontId = signal(DEFAULT_READER_SETTINGS.fontId);
-  lineHeight = signal(DEFAULT_READER_SETTINGS.lineHeight);
-  margin = signal(DEFAULT_READER_SETTINGS.margin);
-
-  isCurrentPageBookmarked = computed(() => {
-    const cfi = this.currentCfi();
-    return !!cfi && this.bookmarks().some((b) => b.cfi === cfi);
-  });
-
-  bookmarkedPageIndices = computed(() => {
-    // Depende de pageCfis: se recalcula cuando terminan de generarse las locations.
-    if (this.pageCfis().length === 0) return [];
-    const indices = new Set<number>();
-    for (const b of this.bookmarks()) {
-      const i = this.thumbnails.getLocationIndexForCfi(b.cfi);
-      if (i >= 0) indices.add(i);
-    }
-    return [...indices];
-  });
+  protected readonly toc = signal<NavItem[]>([]);
+  protected readonly finished = signal(false);
+  protected readonly isLoading = signal(true);
+  protected readonly errorMessage = signal<string | null>(null);
+  protected readonly isTocOpen = signal(false);
+  protected readonly isSettingsOpen = signal(false);
 
   private bookId!: number;
   private destroyed = false;
   private appStateListener?: PluginListenerHandle;
-  private saveSettingsTimeout?: ReturnType<typeof setTimeout>;
 
   constructor() {
-    this.pageTitleService.enableBack();
+    this.pageTitle.enableBack();
 
     effect(() => {
-      const marked = this.isCurrentPageBookmarked();
-      this.pageTitleService.setActions([
+      const marked = this.bookmarks.isCurrentPageMarked();
+      this.pageTitle.setActions([
         {
           icon: marked ? 'pi-bookmark-fill' : 'pi-bookmark',
           label: marked ? 'Quitar marcador' : 'Marcar página',
           active: marked,
-          onClick: () => this.toggleBookmark(),
+          onClick: () => this.bookmarks.toggle(),
         },
         { icon: 'pi-list', label: 'Índice y marcadores', onClick: () => this.isTocOpen.set(true) },
         { icon: 'pi-cog', label: 'Ajustes de lectura', onClick: () => this.isSettingsOpen.set(true) },
@@ -126,16 +92,16 @@ export class BookReader implements OnInit, OnDestroy {
     });
 
     effect(() => {
-      this.pageTitleService.setFooter({
-        percentage: this.progressPercentage(),
-        onPrev: () => this.prev(),
-        onNext: () => this.next(),
-        isCarouselOpen: this.isCarouselOpen(),
-        onToggleCarousel: () => this.toggleCarousel(),
-        pageCfis: this.pageCfis(),
-        currentPageIndex: this.currentPageIndex(),
-        bookmarkedIndices: this.bookmarkedPageIndices(),
-        onPageSelected: (index: number) => this.goToPage(index),
+      this.pageTitle.setFooter({
+        percentage: this.position.percentage(),
+        onPrev: () => this.position.prev(),
+        onNext: () => this.position.next(),
+        isCarouselOpen: this.position.carouselOpen(),
+        onToggleCarousel: () => this.position.toggleCarousel(),
+        pageCfis: this.position.pageCfis(),
+        currentPageIndex: this.position.pageIndex(),
+        bookmarkedIndices: this.bookmarks.pageIndices(),
+        onPageSelected: (index: number) => this.position.goToPage(index),
       });
     });
 
@@ -165,8 +131,8 @@ export class BookReader implements OnInit, OnDestroy {
     this.appStateListener?.remove();
     this.immersive.set(false);
     this.screenAwake.disable();
-    this.epubReader.destroy();      // ReaderProgress hace su último guardado en su propio ngOnDestroy
-    this.pageTitleService.clear();
+    this.epubReader.destroy(); // ReaderProgress y ReaderPreferences hacen su último guardado en su ngOnDestroy
+    this.pageTitle.clear();
   }
 
   /** Si la app pasa a segundo plano (Android puede cerrarla), guarda ya. */
@@ -191,40 +157,29 @@ export class BookReader implements OnInit, OnDestroy {
         this.errorMessage.set('No se encontró el libro.');
         return;
       }
-      this.book.set(book);
       this.finished.set(!!book.finishedAt);
-      this.pageTitleService.setTitle(book.title);
+      this.pageTitle.setTitle(book.title);
 
-      const [bytes, saved, bookmarks, settings] = await Promise.all([
-        this.fileImportService.readEpubBytes(book.filePath),
-        this.readingProgressService.getProgress(this.bookId),
-        this.bookmarkService.getBookmarksForBook(this.bookId),
-        this.settingsService.getReaderSettings(),
+      const [bytes, saved] = await Promise.all([
+        this.fileImport.readEpubBytes(book.filePath),
+        this.readingProgress.getProgress(this.bookId),
+        this.bookmarks.load(this.bookId),
+        this.prefs.load(),
       ]);
 
       const savedPercentage = saved?.percentage ?? 0;
-      this.zone.run(() => {
-        this.bookmarks.set(bookmarks);
-        this.fontSize.set(settings.fontSize);
-        this.fontId.set(settings.fontId);
-        this.lineHeight.set(settings.lineHeight);
-        this.margin.set(settings.margin);
-        if (savedPercentage) this.progressPercentage.set(Math.round(savedPercentage * 10) / 10);
-      });
+      this.position.restore(savedPercentage);
       this.progress.init(this.bookId, savedPercentage, () => this.finished.set(true));
 
       await this.epubReader.open(bytes, this.readerContainer.nativeElement, saved?.cfi);
 
       this.epubReader.setDarkMode(this.themeService.isDark());
-      this.epubReader.setFontSize(settings.fontSize);
-      this.epubReader.setFontFamily(fontCss(settings.fontId));
-      this.epubReader.setLineHeight(settings.lineHeight);
-      this.epubReader.relayout(); // el margen (padding del contenedor) ya está puesto
+      this.prefs.applyToReader();
 
       await this.highlights.load(this.bookId);
       this.bindReaderEvents();
       this.toc.set(await this.epubReader.getToc());
-      this.buildLocations();
+      this.buildPages();
     } catch (err) {
       console.error('Error al abrir el libro:', err);
       this.errorMessage.set(OPEN_ERRORS[(err as Error)?.message] ?? DEFAULT_OPEN_ERROR);
@@ -236,53 +191,24 @@ export class BookReader implements OnInit, OnDestroy {
   private bindReaderEvents(): void {
     this.epubReader.onTextSelected((sel) => this.highlights.select(sel));
     this.epubReader.onTap(() => this.onReaderTap());
-    this.epubReader.onLocationChanged((location: ReaderLocation) => {
+    this.epubReader.onLocationChanged((location) => {
       this.highlights.reset();
-      this.currentCfi.set(location.cfi);
-      this.progressPercentage.set(location.percentage);
-      this.currentPageIndex.set(this.thumbnails.getLocationIndexForCfi(location.cfi));
+      this.position.update(location);
       this.progress.schedule(location);
     });
   }
 
   /** Costoso: corre en segundo plano y no bloquea la apertura. */
-  private buildLocations(): void {
-    this.epubReader.generateLocations().then(() => {
-      this.zone.run(() => {
-        this.progress.markLocationsReady();
-        this.pageCfis.set(this.thumbnails.getPageCfis());
-        const cfi = this.currentCfi();
-        if (cfi) this.currentPageIndex.set(this.thumbnails.getLocationIndexForCfi(cfi));
-      });
-    });
+  private buildPages(): void {
+    this.position
+      .buildPages()
+      .then(() => this.progress.markLocationsReady())
+      .catch((err) => console.error('Error generando páginas:', err));
   }
 
-  // ── Navegación ──────────────────────────────────────────────────────
+  // ── Interacción ─────────────────────────────────────────────────────
 
-  next = () => this.epubReader.next();
-  prev = () => this.epubReader.prev();
-
-  toggleCarousel(): void {
-    this.isCarouselOpen.update((v) => !v);
-  }
-
-  async goToPage(index: number): Promise<void> {
-    const cfi = this.pageCfis()[index];
-    if (cfi) await this.epubReader.goTo(cfi);
-    this.isCarouselOpen.set(false);
-  }
-
-  async goToTocItem(item: NavItem): Promise<void> {
-    await this.epubReader.goTo(item.href);
-    this.isTocOpen.set(false);
-  }
-
-  async goToBookmark(bookmark: Bookmark): Promise<void> {
-    await this.epubReader.goTo(bookmark.cfi);
-    this.isTocOpen.set(false);
-  }
-
-  onReaderTap(): void {
+  protected onReaderTap(): void {
     if (this.highlights.justTapped()) return;
 
     if (this.highlights.barVisible()) {
@@ -294,54 +220,21 @@ export class BookReader implements OnInit, OnDestroy {
     this.epubReader.refreshLayout();
   }
 
-  goBack(): void {
+  protected async goToTocItem(item: NavItem): Promise<void> {
+    await this.position.goTo(item.href);
+    this.isTocOpen.set(false);
+  }
+
+  protected async goToBookmark(bookmark: Bookmark): Promise<void> {
+    await this.position.goTo(bookmark.cfi);
+    this.isTocOpen.set(false);
+  }
+
+  protected goBack(): void {
     this.router.navigate(['/home']);
   }
 
-  // ── Ajustes de lectura ──────────────────────────────────────────────
-
-  onFontSizeChange(percent: number): void {
-    this.fontSize.set(percent);
-    this.epubReader.setFontSize(percent);
-    this.persistSettings();
-  }
-
-  onFontIdChange(id: string): void {
-    this.fontId.set(id);
-    this.epubReader.setFontFamily(fontCss(id));
-    this.persistSettings();
-  }
-
-  onLineHeightChange(value: number): void {
-    this.lineHeight.set(value);
-    this.epubReader.setLineHeight(value);
-    this.persistSettings();
-  }
-
-  onMarginChange(px: number): void {
-    this.margin.set(px);
-    this.epubReader.relayout();
-    this.persistSettings();
-  }
-
-  /** Guarda con debounce para no escribir en cada paso del slider. */
-  private persistSettings(): void {
-    clearTimeout(this.saveSettingsTimeout);
-    this.saveSettingsTimeout = setTimeout(() => {
-      this.settingsService
-        .saveReaderSettings({
-          fontSize: this.fontSize(),
-          fontId: this.fontId(),
-          lineHeight: this.lineHeight(),
-          margin: this.margin(),
-        })
-        .catch((err) => console.error('Error guardando ajustes:', err));
-    }, 400);
-  }
-
-  // ── Libro terminado y marcadores ────────────────────────────────────
-
-  async onFinishedChange(value: boolean): Promise<void> {
+  protected async onFinishedChange(value: boolean): Promise<void> {
     try {
       if (value) await this.bookService.markAsFinished(this.bookId);
       else await this.bookService.markAsUnfinished(this.bookId);
@@ -349,18 +242,5 @@ export class BookReader implements OnInit, OnDestroy {
     } catch (err) {
       console.error('Error actualizando estado de terminado:', err);
     }
-  }
-
-  async toggleBookmark(): Promise<void> {
-    const cfi = this.currentCfi();
-    if (!cfi) return;
-
-    const existing = this.bookmarks().find((b) => b.cfi === cfi);
-    if (existing?.id) {
-      await this.bookmarkService.deleteBookmark(existing.id);
-    } else {
-      await this.bookmarkService.addBookmark({ bookId: this.bookId, cfi, createdAt: Date.now() });
-    }
-    this.bookmarks.set(await this.bookmarkService.getBookmarksForBook(this.bookId));
   }
 }

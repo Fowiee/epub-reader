@@ -1,0 +1,57 @@
+import { Injectable, inject, signal } from '@angular/core';
+import { EpubReaderService, ReaderLocation } from '../../../core/services/epub-reader.service';
+import { EpubPageThumbnailsService } from '../../../core/services/epub-page-thumbnails.service';
+
+/** Dónde está el lector: ubicación actual, páginas (locations), navegación y carrusel. */
+@Injectable()
+export class ReaderPosition {
+  private readonly reader = inject(EpubReaderService);
+  private readonly thumbnails = inject(EpubPageThumbnailsService);
+
+  readonly cfi = signal<string | null>(null);
+  readonly percentage = signal(0);
+  readonly pageCfis = signal<string[]>([]);
+  readonly pageIndex = signal(-1);
+  readonly carouselOpen = signal(false);
+
+  /** Porcentaje guardado, para mostrarlo antes de que epub.js dé su primera ubicación. */
+  restore(savedPercentage: number): void {
+    if (savedPercentage) this.percentage.set(Math.round(savedPercentage * 10) / 10);
+  }
+
+  update(location: ReaderLocation): void {
+    this.cfi.set(location.cfi);
+    this.percentage.set(location.percentage);
+    this.pageIndex.set(this.thumbnails.getLocationIndexForCfi(location.cfi));
+  }
+
+  /** Costoso: genera las locations y publica las páginas. */
+  async buildPages(): Promise<void> {
+    await this.reader.generateLocations();
+    this.pageCfis.set(this.thumbnails.getPageCfis());
+    const cfi = this.cfi();
+    if (cfi) this.pageIndex.set(this.thumbnails.getLocationIndexForCfi(cfi));
+  }
+
+  next(): void {
+    this.reader.next();
+  }
+
+  prev(): void {
+    this.reader.prev();
+  }
+
+  async goTo(target: string): Promise<void> {
+    await this.reader.goTo(target);
+  }
+
+  async goToPage(index: number): Promise<void> {
+    const cfi = this.pageCfis()[index];
+    if (cfi) await this.reader.goTo(cfi);
+    this.carouselOpen.set(false);
+  }
+
+  toggleCarousel(): void {
+    this.carouselOpen.update((v) => !v);
+  }
+}
