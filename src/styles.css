@@ -204,7 +204,7 @@ html[data-transition='slide-down']::view-transition-new(page-content) {
    Textura de papel (solo modo claro)
    Ajusta opacity: 0.08 casi imperceptible, 0.25 áspero
    ============================================ */
-:root:not(.dark) body::before {
+:root:not(.dark):where(:not([data-palette]), [data-palette='paper']) body::before {
   content: '';
   position: fixed;
   inset: 0;
@@ -212,4 +212,57 @@ html[data-transition='slide-down']::view-transition-new(page-content) {
   pointer-events: none;
   opacity: 0.16;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.35 0 0 0 0 0.27 0 0 0 0 0.18 1.2 0 0 0 -0.4'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ============================================
+   Paletas. 'paper' es la base (@theme); las demás
+   sobrescriben ambos juegos de colores.
+   ============================================ */
+
+:root[data-palette='ocean'] {
+  --color-blue: #2b6f9e;
+  --color-blue-soft: #d6e7f3;
+  --color-green: #3f7d5f;
+  --color-green-soft: #dcebe3;
+  --color-surface-white: #eef3f7;
+  --color-surface-alt: #e1eaf1;
+  --color-border: #c9d7e2;
+  --color-muted: #5b6f7e;
+  --color-main: #1d2b36;
+  --color-danger: #b5382a;
+
+  --color-blue-dark: #6cb6ff;
+  --color-blue-soft-dark: #14283a;
+  --color-green-dark: #7fd1a0;
+  --color-green-soft-dark: #14261e;
+  --color-surface-white-dark: #0f1720;
+  --color-surface-alt-dark: #16212c;
+  --color-border-dark: #223142;
+  --color-muted-dark: #7d8ea0;
+  --color-main-dark: #d5dee6;
+  --color-danger-dark: #ee7d83;
+}
+
+:root[data-palette='forest'] {
+  --color-blue: #6b7f2a;
+  --color-blue-soft: #e4e9c8;
+  --color-green: #3f7a52;
+  --color-green-soft: #dcebe0;
+  --color-surface-white: #eef1e6;
+  --color-surface-alt: #e2e8d6;
+  --color-border: #cdd6bb;
+  --color-muted: #657158;
+  --color-main: #25301f;
+  --color-danger: #b5382a;
+
+  --color-blue-dark: #b5d56a;
+  --color-blue-soft-dark: #1f2614;
+  --color-green-dark: #7fd19a;
+  --color-green-soft-dark: #17261c;
+  --color-surface-white-dark: #12170f;
+  --color-surface-alt-dark: #191f15;
+  --color-border-dark: #272f21;
+  --color-muted-dark: #8a9479;
+  --color-main-dark: #d9dfcf;
+  --color-danger-dark: #e0796f;
 }

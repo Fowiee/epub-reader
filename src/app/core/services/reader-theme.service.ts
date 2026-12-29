@@ -1,4 +1,4 @@
-import { ReaderStyle } from "../models/common.model";
+import { ReaderStyle } from '../models/common.model';
 
 type CssRules = Record<string, Record<string, string>>;
 
@@ -16,15 +16,23 @@ export const BASE_THEME_RULES: CssRules = {
   },
 };
 
-const LIGHT_RULES: CssRules = {
-  body: { background: '#f6efdf !important', color: '#33291f !important' },
-  'a, a:link': { color: '#9a6a35 !important' },
-};
+/** Lee una variable CSS de :root (las define @theme y las sobrescribe cada paleta). */
+function cssVar(name: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
 
-const DARK_RULES: CssRules = {
-  body: { background: '#18181a !important', color: '#d8d8d4 !important' },
-  'a, a:link': { color: '#5fd3e8 !important' },
-};
+function colorRules(isDark: boolean): CssRules {
+  const s = isDark ? '-dark' : '';
+  const bg = cssVar(`--color-surface-white${s}`, isDark ? '#18181a' : '#f6efdf');
+  const text = cssVar(`--color-main${s}`, isDark ? '#d8d8d4' : '#33291f');
+  const link = cssVar(`--color-blue${s}`, isDark ? '#5fd3e8' : '#9a6a35');
+
+  return {
+    body: { background: `${bg} !important`, color: `${text} !important` },
+    'a, a:link': { color: `${link} !important` },
+  };
+}
 
 function rulesToCss(rules: CssRules): string {
   return Object.entries(rules)
@@ -39,7 +47,7 @@ function rulesToCss(rules: CssRules): string {
 
 /** CSS completo que se inyecta en cada página del libro. */
 export function buildThemeCss(style: ReaderStyle): string {
-  let css = rulesToCss(style.isDark ? DARK_RULES : LIGHT_RULES);
+  let css = rulesToCss(colorRules(style.isDark));
   if (style.fontFamily) {
     css += `\nbody, body * { font-family: ${style.fontFamily} !important; }`;
   }

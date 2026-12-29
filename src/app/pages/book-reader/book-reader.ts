@@ -13,7 +13,6 @@ import { FileImportService } from '../../core/services/file-import.service';
 import { ReadingProgressService } from '../../core/services/reading-progress.service';
 import { ThemeService } from '../../core/services/theme.service';
 import { PageTitleService } from '../../core/services/page-title.service';
-import { ImmersiveService } from '../../core/services/immersive.service';
 import { ScreenAwakeService } from '../../core/services/screen-awake.service';
 import { Bookmark } from '../../core/models/database.model';
 import { ReaderTocDrawer } from './reader-toc-drawer/reader-toc-drawer';
@@ -25,6 +24,7 @@ import { ReaderPreferences } from './reader-preferences/reader-preferences';
 import { ReaderPosition } from './reader-position/reader-position';
 import { ReaderBookmarks } from './reader-bookmarks/reader-bookmarks';
 import { ReaderStatus } from './reader-status/reader-status';
+import { PaletteService } from '../../core/services/palette.service';
 
 const OPEN_ERRORS: Record<string, string> = {
   EPUB_CORRUPTO: 'Este archivo EPUB está dañado o tiene un formato no compatible.',
@@ -51,11 +51,11 @@ export class BookReader implements OnInit, OnDestroy {
   private readonly epubReader = inject(EpubReaderService);
   private readonly themeService = inject(ThemeService);
   private readonly pageTitle = inject(PageTitleService);
-  private readonly immersive = inject(ImmersiveService);
   private readonly screenAwake = inject(ScreenAwakeService);
   private readonly bookService = inject(BookService);
   private readonly fileImport = inject(FileImportService);
   private readonly readingProgress = inject(ReadingProgressService);
+  private readonly palette = inject(PaletteService);
 
   protected readonly highlights = inject(ReaderHighlights);
   protected readonly prefs = inject(ReaderPreferences);
@@ -105,7 +105,10 @@ export class BookReader implements OnInit, OnDestroy {
       });
     });
 
-    effect(() => this.epubReader.setDarkMode(this.themeService.isDark()));
+    effect(() => {
+      this.palette.palette(); // al cambiar de paleta, repinta el libro con las variables nuevas
+      this.epubReader.setDarkMode(this.themeService.isDark());
+    });
   }
 
   // ── Ciclo de vida ───────────────────────────────────────────────────
@@ -120,6 +123,7 @@ export class BookReader implements OnInit, OnDestroy {
       return;
     }
     this.bookId = id;
+    this.position.attach(this.readerContainer.nativeElement);
 
     this.screenAwake.enable();
     this.listenForBackground();
@@ -129,7 +133,6 @@ export class BookReader implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroyed = true;
     this.appStateListener?.remove();
-    this.immersive.set(false);
     this.screenAwake.disable();
     this.epubReader.destroy(); // ReaderProgress y ReaderPreferences hacen su último guardado en su ngOnDestroy
     this.pageTitle.clear();
@@ -208,16 +211,10 @@ export class BookReader implements OnInit, OnDestroy {
 
   // ── Interacción ─────────────────────────────────────────────────────
 
+  /** Un toque en el texto solo cierra la barra de subrayado si está abierta. */
   protected onReaderTap(): void {
     if (this.highlights.justTapped()) return;
-
-    if (this.highlights.barVisible()) {
-      this.highlights.close();
-      return;
-    }
-
-    this.immersive.toggle();
-    this.epubReader.refreshLayout();
+    if (this.highlights.barVisible()) this.highlights.close();
   }
 
   protected async goToTocItem(item: NavItem): Promise<void> {

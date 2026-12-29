@@ -14,6 +14,14 @@ export class ReaderPosition {
   readonly pageIndex = signal(-1);
   readonly carouselOpen = signal(false);
 
+  private container?: HTMLElement;
+  private turning = false;
+
+  /** El elemento que se anima al pasar de página. */
+  attach(container: HTMLElement): void {
+    this.container = container;
+  }
+
   /** Porcentaje guardado, para mostrarlo antes de que epub.js dé su primera ubicación. */
   restore(savedPercentage: number): void {
     if (savedPercentage) this.percentage.set(Math.round(savedPercentage * 10) / 10);
@@ -33,12 +41,12 @@ export class ReaderPosition {
     if (cfi) this.pageIndex.set(this.thumbnails.getLocationIndexForCfi(cfi));
   }
 
-  next(): void {
-    this.reader.next();
+  next(): Promise<void> {
+    return this.turn('next');
   }
 
-  prev(): void {
-    this.reader.prev();
+  prev(): Promise<void> {
+    return this.turn('prev');
   }
 
   async goTo(target: string): Promise<void> {
@@ -53,5 +61,42 @@ export class ReaderPosition {
 
   toggleCarousel(): void {
     this.carouselOpen.update((v) => !v);
+  }
+
+  /** Salida (fundido + deslizamiento), cambio de página con el contenedor invisible, entrada desde el lado contrario. */
+  private async turn(direction: 'next' | 'prev'): Promise<void> {
+    if (this.turning) return; // ignora toques mientras dura la animación
+    this.turning = true;
+
+    const el = this.container;
+    const animate = !!el && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const shift = direction === 'next' ? -24 : 24;
+
+    try {
+      if (animate) {
+        await el.animate(
+          [
+            { opacity: 1, transform: 'translateX(0)' },
+            { opacity: 0, transform: `translateX(${shift}px)` },
+          ],
+          { duration: 120, easing: 'ease-in', fill: 'forwards' }
+        ).finished;
+      }
+
+      await (direction === 'next' ? this.reader.next() : this.reader.prev());
+
+      if (animate) {
+        await el.animate(
+          [
+            { opacity: 0, transform: `translateX(${-shift}px)` },
+            { opacity: 1, transform: 'translateX(0)' },
+          ],
+          { duration: 180, easing: 'ease-out', fill: 'both' }
+        ).finished;
+      }
+    } finally {
+      el?.getAnimations().forEach((a) => a.cancel()); // quita los fill
+      this.turning = false;
+    }
   }
 }

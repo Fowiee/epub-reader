@@ -1,9 +1,9 @@
 import { Injectable, NgZone, inject } from '@angular/core';
 import ePub, { Book, Rendition, NavItem } from 'epubjs';
 import { EpubPageThumbnailsService } from './epub-page-thumbnails.service';
-import { ReaderFont } from '../models/common.model';
-import { ReaderStyle } from '../models/common.model';
+import { ReaderFont, ReaderStyle } from '../models/common.model';
 import { BASE_THEME_RULES, buildThemeCss } from './reader-theme.service';
+import { watchEpubErrors, withTimeout } from './epub-open.utils';
 
 export interface ReaderLocation {
   cfi: string;
@@ -29,6 +29,11 @@ interface ContentsLike {
   window?: Window;
 }
 
+/** Lo que usamos del evento 'relocated' de epub.js. */
+interface RelocatedLike {
+  start: { cfi: string };
+}
+
 @Injectable({ providedIn: 'root' })
 export class EpubReaderService {
   private zone = inject(NgZone);
@@ -52,7 +57,7 @@ export class EpubReaderService {
 
     const book = ePub(data);
     this.book = book;
-    const watcher = this.watchEpubErrors();
+    const watcher = watchEpubErrors();
 
     try {
       await withTimeout(
@@ -97,34 +102,6 @@ export class EpubReaderService {
     await rendition.display(startCfi);
   }
 
-  /**
-   * Convierte en rechazo de promesa los errores que epub.js deja sueltos
-   * (throws síncronos dentro de sus callbacks internos de render), que de
-   * otro modo solo aparecen en consola sin que open() se entere.
-   */
-  private watchEpubErrors(): { failure: Promise<never>; stop: () => void } {
-    let stop = () => { };
-
-    const failure = new Promise<never>((_, reject) => {
-      const check = (message: string | undefined, event: Event) => {
-        if (!isEpubJsError(message)) return;
-        event.preventDefault();
-        reject(new Error('EPUB_CORRUPTO'));
-      };
-      const onError = (e: ErrorEvent) => check(e.message, e);
-      const onRejection = (e: PromiseRejectionEvent) => check(e.reason?.message, e);
-
-      window.addEventListener('error', onError);
-      window.addEventListener('unhandledrejection', onRejection);
-      stop = () => {
-        window.removeEventListener('error', onError);
-        window.removeEventListener('unhandledrejection', onRejection);
-      };
-    });
-
-    return { failure, stop: () => stop() };
-  }
-
   destroy(): void {
     clearTimeout(this.relayoutTimer);
     this.rendition?.destroy();
@@ -141,9 +118,9 @@ export class EpubReaderService {
     const { rendition, book } = this;
     if (!rendition || !book) return;
 
-    rendition.on('relocated', (location: any) => {
+    rendition.on('relocated', (location: RelocatedLike) => {
       this.zone.run(() => {
-        const cfi: string = location.start.cfi;
+        const cfi = location.start.cfi;
         const percentage = book.locations.percentageFromCfi(cfi) * 100;
         callback({ cfi, percentage: Math.round(percentage * 10) / 10 });
       });
@@ -255,11 +232,6 @@ export class EpubReaderService {
     this.relayoutTimer = setTimeout(() => window.dispatchEvent(new Event('resize')), delay);
   }
 
-  /** Re-maqueta tras cambiar el tamaño del contenedor. Espera la transición de header/footer (280 ms). */
-  refreshLayout(): void {
-    this.relayout(300);
-  }
-
   private updateStyle(patch: Partial<ReaderStyle>): void {
     this.style = { ...this.style, ...patch };
     this.contents().forEach((c) => this.applyStyle(c));
@@ -287,18 +259,4 @@ export class EpubReaderService {
     const c: any = this.rendition?.getContents();
     return Array.isArray(c) ? c : c ? [c] : [];
   }
-}
-
-// ── Helpers ───────────────────────────────────────────────────────────
-
-function isEpubJsError(message?: string): boolean {
-  return !!message && (message.includes('pathString is undefined') || message.includes('indexOf'));
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('EPUB_TIMEOUT')), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }

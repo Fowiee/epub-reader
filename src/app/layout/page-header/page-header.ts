@@ -4,7 +4,7 @@ import { Location } from '@angular/common';
 import { filter, map, startWith } from 'rxjs/operators';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { PageTitleService } from '../../core/services/page-title.service';
-import { ThemeService } from '../../core/services/theme.service';
+import { Theme } from '../../shared/theme/theme';
 
 interface HeaderIcon {
   path: string;
@@ -14,7 +14,7 @@ interface HeaderIcon {
 @Component({
   selector: 'app-page-header',
   standalone: true,
-  imports: [RouterModule],
+  imports: [RouterModule, Theme],
   templateUrl: './page-header.html',
   styleUrl: './page-header.css',
 })
@@ -22,7 +22,6 @@ export class PageHeader {
   private router = inject(Router);
   private location = inject(Location);
   private pageTitleService = inject(PageTitleService);
-  private themeService = inject(ThemeService);
 
   icons: HeaderIcon[] = this.router.config
     .filter(route => route.data?.['headerIcon'])
@@ -53,15 +52,9 @@ export class PageHeader {
 
   actions = computed(() => this.pageTitleService.actions());
 
-  isDark = this.themeService.isDark;
-
   goBack(): void {
     // Location.back() usa el historial real del navegador/Capacitor,
     // así el destino se resuelve solo — sin que ninguna página tenga que "saber" a dónde volver.
     this.location.back();
-  }
-
-  toggleTheme(): void {
-    this.themeService.toggleTheme();
   }
 }

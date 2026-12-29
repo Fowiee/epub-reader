@@ -1,34 +1,22 @@
-<div class="flex h-dvh flex-col bg-surface-white [padding-top:max(1.5rem,env(safe-area-inset-top))] dark:bg-surface-white-dark"
-     [style.padding-top]="immersive.active() ? 'env(safe-area-inset-top)' : null">
-       
+<div class="flex h-dvh flex-col bg-surface-white [padding-top:max(1.5rem,env(safe-area-inset-top))] dark:bg-surface-white-dark">
   @if (showChrome()) {
-    <div class="chrome-collapse" [class.collapsed]="immersive.active()">
-      <div class="chrome-inner" [class.clip]="immersive.active() || immersive.animating()">
-        <app-page-header class="block"></app-page-header>
-      </div>
-    </div>
+  <app-page-header class="block" />
   }
 
   <div
-    [class.immersive]="immersive.active()"
     class="page-content flex min-h-0 flex-1 flex-col overflow-y-auto px-4 [padding-left:max(1rem,env(safe-area-inset-left))] [padding-right:max(1rem,env(safe-area-inset-right))]">
     <p-toast position="top-center" />
     <app-warn-dialog />
-    <div class="shrink-0 transition-[height] duration-[280ms] ease-out"
-      [class.h-6]="!immersive.active()" [class.h-0]="immersive.active()"></div>
+    <div class="h-6 shrink-0"></div>
     <router-outlet />
     @if (databaseService.initError(); as err) {
-      <div style="background:#5a1a1a; color:#fff; padding:8px; font-size:12px; word-break:break-all;">
-        DB init falló: {{ err }}
-      </div>
+    <div style="background:#5a1a1a; color:#fff; padding:8px; font-size:12px; word-break:break-all;">
+      DB init falló: {{ err }}
+    </div>
     }
   </div>
 
   @if (showChrome()) {
-    <div class="chrome-collapse" [class.collapsed]="immersive.active()">
-      <div class="chrome-inner" [class.clip]="immersive.active() || immersive.animating()">
-        <app-page-footer class="block"></app-page-footer>
-      </div>
-    </div>
+  <app-page-footer class="block" />
   }
 </div>
