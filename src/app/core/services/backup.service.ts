@@ -20,7 +20,7 @@ configure({ useWebWorkers: false });
 const BACKUP_VERSION = 1;
 const FLUSH_BYTES = 1024 * 1024; // se escribe a disco en bloques de ~1 MB
 
-interface BackupEntry {
+export interface BackupEntry {
   file: string;                 // ruta dentro del zip: books/<id>.epub
   title: string;
   gutenbergId?: number | null;
@@ -94,7 +94,7 @@ export class BackupService {
         // Un solo libro en memoria a la vez.
         const bytes = await this.fileImport.readEpubBytes(book.filePath);
         await writer.add(file, new Uint8ArrayReader(new Uint8Array(bytes)));
-        
+
         const [progress, bookmarks, highlights] = await Promise.all([
           this.progressService.getProgress(book.id!),
           this.bookmarkService.getBookmarksForBook(book.id!),
@@ -238,7 +238,7 @@ export class BackupService {
   }
 
   /** Los CFI son válidos en cualquier teléfono porque el archivo EPUB es el mismo. */
-  private async restoreBookData(
+  async restoreBookData(
     bookId: number,
     entry: BackupEntry,
     folderIds: Map<string, number>,

@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 import { BackupService } from '../../core/services/backup.service';
 import { BookService } from '../../core/services/book.service';
 import { PageTitleService } from '../../core/services/page-title.service';
+import { WifiTransfer } from './wifi-transfer/wifi-transfer';
 
 const ERRORS: Record<string, string> = {
   BIBLIOTECA_VACIA: 'Tu biblioteca está vacía, no hay nada que respaldar.',
@@ -12,6 +13,7 @@ const ERRORS: Record<string, string> = {
 @Component({
   selector: 'app-backup',
   standalone: true,
+  imports: [WifiTransfer],
   templateUrl: './backup.html',
 })
 export class Backup implements OnInit, OnDestroy {
@@ -65,6 +67,13 @@ export class Backup implements OnInit, OnDestroy {
       this.restoredSomething.set(r.imported > 0);
       await this.refreshCount();
     });
+  }
+
+  /** Se llama cuando termina (bien o a medias) una recepción por WiFi. */
+  async onReceived(): Promise<void> {
+    const before = this.bookCount();
+    await this.refreshCount();
+    if (this.bookCount() > before) this.restoredSomething.set(true);
   }
 
   private async refreshCount(): Promise<void> {

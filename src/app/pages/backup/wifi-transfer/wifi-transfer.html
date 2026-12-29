@@ -1,0 +1,46 @@
+<section class="rounded-xl border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark p-4">
+  <h2 class="text-sm font-semibold text-main dark:text-main-dark">Pasar por WiFi</h2>
+  <p class="mb-3 text-xs text-muted dark:text-muted-dark">
+    Conecta los dos celulares a la misma red. Deja ambas pantallas encendidas y la app abierta.
+  </p>
+
+  @if (!transfer.isSupported) {
+  <p class="text-xs text-muted dark:text-muted-dark">Disponible solo en la app del celular.</p>
+  } @else {
+  <div class="flex flex-wrap gap-2">
+    <button type="button" (click)="send()"
+      [disabled]="receiving() || transfer.phase() === 'preparing' || transfer.phase() === 'sending'"
+      class="rounded-lg bg-blue dark:bg-blue-dark px-4 py-2 text-sm font-semibold text-white dark:text-surface-white-dark disabled:opacity-50">
+      Enviar mis libros
+    </button>
+    <button type="button" (click)="receive()" [disabled]="receiving() || transfer.phase() === 'sending'"
+      class="rounded-lg border border-border dark:border-border-dark bg-surface-white dark:bg-surface-white-dark px-4 py-2 text-sm font-semibold text-main dark:text-main-dark disabled:opacity-50">
+      <i class="pi pi-qrcode mr-1"></i>Recibir (escanear QR)
+    </button>
+  </div>
+
+  <div class="mt-3 flex flex-col items-center gap-2 text-center text-sm text-main dark:text-main-dark">
+    @switch (transfer.phase()) {
+    @case ('preparing') { <p>Preparando…</p> }
+    @case ('waiting') {
+    @if (qr()) { <img [src]="qr()" alt="Código QR de transferencia" class="h-56 w-56 rounded-lg bg-white" /> }
+    <p>Escanea este código desde el otro celular.</p>
+    }
+    @case ('sending') {
+    @if (transfer.sent(); as p) { <p>Enviando: {{ p.done }} / {{ p.total }} libros</p> }
+    }
+    @case ('done') { <p class="text-green dark:text-green-dark">Transferencia terminada.</p> }
+    @case ('error') { <p class="text-danger dark:text-danger-dark">{{ transfer.error() }}</p> }
+    }
+
+    @if (transfer.phase() === 'waiting' || transfer.phase() === 'sending') {
+    <button type="button" (click)="transfer.stopSending()" class="text-xs underline">Cancelar</button>
+    }
+
+    @if (progress(); as p) { <p>Recibiendo: {{ p.done }} / {{ p.total }} libros</p> }
+    @if (message()) {
+    <p [class]="isError() ? 'text-danger dark:text-danger-dark' : 'text-green dark:text-green-dark'">{{ message() }}</p>
+    }
+  </div>
+  }
+</section>

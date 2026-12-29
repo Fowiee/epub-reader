@@ -5,8 +5,11 @@
       Pasa tu biblioteca a otro teléfono: libros, progreso de lectura, marcadores, subrayados y carpetas.
     </p>
 
+    <app-wifi-transfer (received)="onReceived()" />
+
     <!-- Descargar -->
-    <section class="rounded-xl border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark p-4">
+    <section
+      class="rounded-xl border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark p-4">
       <div class="mb-3 flex items-start gap-3">
         <i class="pi pi-download mt-0.5 text-xl text-blue dark:text-blue-dark"></i>
         <div class="min-w-0">
@@ -24,7 +27,8 @@
     </section>
 
     <!-- Restaurar -->
-    <section class="rounded-xl border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark p-4">
+    <section
+      class="rounded-xl border border-border dark:border-border-dark bg-surface-alt dark:bg-surface-alt-dark p-4">
       <div class="mb-3 flex items-start gap-3">
         <i class="pi pi-upload mt-0.5 text-xl text-blue dark:text-blue-dark"></i>
         <div class="min-w-0">
